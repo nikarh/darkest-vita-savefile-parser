@@ -21,7 +21,7 @@ pub fn encode(input_dir: &str, output_file: &str, profile: Option<&str>) -> anyh
         .collect::<Vec<_>>();
 
     let mut result = Vec::new();
-    result.extend_from_slice(&[b'D', b'D', b'V', b'1']);
+    result.extend_from_slice(b"DDV1");
     result.extend_from_slice(&(files.len() as u32).to_le_bytes());
 
     for file in files {
