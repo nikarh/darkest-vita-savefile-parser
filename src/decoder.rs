@@ -17,7 +17,7 @@ struct File<'a> {
     json: Vec<u8>,
 }
 
-fn parse_entry(input: &[u8]) -> IResult<&[u8], File> {
+fn parse_entry(input: &[u8]) -> IResult<&[u8], File<'_>> {
     let (input, _) = tag("A")(input)?;
     let (input, file_name) = map_res(take(256usize), std::str::from_utf8)(input)?;
     let file_name = file_name.trim_end_matches('\0');
@@ -30,7 +30,7 @@ fn parse_entry(input: &[u8]) -> IResult<&[u8], File> {
     Ok((input, File { file_name, json }))
 }
 
-fn parse(input: &[u8]) -> IResult<&[u8], Vec<File>> {
+fn parse(input: &[u8]) -> IResult<&[u8], Vec<File<'_>>> {
     let (input, _) = tag("DDV1")(input)?;
     let (input, file_count) = le_u32(input)?;
     let (input, files) = count(parse_entry, file_count as usize)(input)?;
