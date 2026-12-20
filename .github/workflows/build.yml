@@ -1,0 +1,132 @@
+name: Build
+
+# The release files, for Publish (from a tag) and for CI (from the commit checked): the executable for each platform,
+# built with cargo-auditable (which embeds the list of crates in it, for `cargo audit bin` and SBOM scanners), in a flat
+# archive with README.md and LICENSE, and the archive's SBOM next to it (<archive>.spdx.json). They are left as the
+# artifact `dist`. Read-only: no secrets, no write permissions.
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: The tag or commit to build
+        type: string
+        required: true
+      commit:
+        description: The commit the ref must be at (Publish's gate checked it), if any
+        type: string
+        default: ""
+      version:
+        description: The version Cargo.toml must have (a release's tag), if any
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  binary:
+    name: Build (${{ matrix.target }})
+    strategy:
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-musl
+            os: ubuntu-24.04
+            run: true
+          - target: x86_64-pc-windows-msvc
+            os: windows-2025
+            run: true
+          - target: x86_64-apple-darwin
+            os: macos-15
+            run: false
+          - target: aarch64-apple-darwin
+            os: macos-15
+            run: true
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - name: The ref is still at the commit the gate checked
+        if: inputs.commit != ''
+        env:
+          COMMIT: ${{ inputs.commit }}
+        run: test "$(git rev-parse HEAD)" = "$COMMIT"
+      # The runner's rustup.
+      - run: rustup toolchain install stable --profile minimal --target "$TARGET" && rustup default stable
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+        with:
+          install_args: github:rust-secure-code/cargo-auditable
+          cache_save: ${{ github.ref == 'refs/heads/main' }}
+      # Linux: static, with musl (no C code, so Rust's own musl objects and the runner's linker do).
+      - run: cargo auditable build --locked --release --target "$TARGET"
+      - name: Runs
+        if: matrix.run
+        run: target/"$TARGET"/release/darkest-vita-savefile${{ runner.os == 'Windows' && '.exe' || '' }} --version
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: binary-${{ matrix.target }}
+          path: |
+            target/${{ matrix.target }}/release/darkest-vita-savefile
+            target/${{ matrix.target }}/release/darkest-vita-savefile.exe
+          if-no-files-found: error
+          retention-days: 1
+
+  archives:
+    name: Archives and SBOMs
+    needs: binary
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - name: The ref is still at the commit the gate checked
+        if: inputs.commit != ''
+        env:
+          COMMIT: ${{ inputs.commit }}
+        run: test "$(git rev-parse HEAD)" = "$COMMIT"
+      - name: The tag is the version of Cargo.toml
+        if: inputs.version != ''
+        env:
+          VERSION: ${{ inputs.version }}
+        run: test "$VERSION" = "$(cargo pkgid | sed 's/.*[#@]//')"
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+        with:
+          install_args: syft
+          cache_save: ${{ github.ref == 'refs/heads/main' }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: binary-*
+          path: binaries
+      - name: The Linux executable is static
+        run: |
+          set -euo pipefail
+          bin=binaries/binary-x86_64-unknown-linux-musl/darkest-vita-savefile
+          info=$(file "$bin")
+          echo "$info"
+          grep -qE 'static-pie linked|statically linked' <<<"$info"
+      - name: Archives
+        run: |
+          set -euo pipefail
+          for target in x86_64-unknown-linux-musl x86_64-pc-windows-msvc x86_64-apple-darwin aarch64-apple-darwin; do
+            bin=(binaries/"binary-$target"/darkest-vita-savefile*)
+            scripts/archive.sh "$target" "${bin[0]}" dist
+          done
+          ls -l dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist/*
+          if-no-files-found: error
