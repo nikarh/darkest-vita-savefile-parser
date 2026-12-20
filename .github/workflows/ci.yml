@@ -1,0 +1,59 @@
+name: CI
+
+# The checks of every pull request and of main: formatting, clippy and tests; the dependency audit; and the release
+# files, built as Publish builds them (build.yml), so that a release builds on every platform before it is tagged.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    name: fmt, clippy, tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The runner's rustup.
+      - run: rustup toolchain install stable --profile minimal -c clippy,rustfmt && rustup default stable
+      - run: cargo fmt --all --check
+      - run: cargo clippy --locked --all-targets --all-features -- -D warnings
+      - run: cargo test --locked
+      # Every action pinned to a commit and allowed (.github/allowed-actions.txt).
+      - run: scripts/check-actions.sh
+
+  deny:
+    name: dependency audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # cargo-deny's release binary, at the version mise.toml pins (the same as `mise run deny`), checksum verified.
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+        with:
+          install_args: cargo-deny
+          cache_save: ${{ github.ref == 'refs/heads/main' }}
+      # Licenses, advisories, banned crates and sources, of every feature's dependencies.
+      - run: cargo deny --all-features check
+
+  release-files:
+    name: release files
+    uses: ./.github/workflows/build.yml
+    with:
+      ref: ${{ github.sha }}

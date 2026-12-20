@@ -1,0 +1,29 @@
+# Development and CI tools, at pinned versions (release binaries, checksums verified by mise). Rust itself is the
+# stable toolchain from rustup.
+[tools]
+cargo-deny = "0.22.3"
+# Embeds the list of crates in the release binaries, for `cargo audit bin` and SBOM scanners.
+"github:rust-secure-code/cargo-auditable" = "0.7.8"
+# The SBOMs (SPDX) of the release archives.
+syft = "1.57.2"
+
+[tasks.lint]
+description = "rustfmt check and clippy"
+run = ["cargo fmt --all --check", "cargo clippy --locked --all-targets --all-features -- -D warnings"]
+
+[tasks.test]
+description = "Run the tests"
+run = "cargo test --locked"
+
+[tasks.deny]
+description = "Audit dependencies: advisories, licenses, duplicates, sources"
+run = "cargo deny --all-features check"
+
+[tasks.ci]
+description = "What CI's check job runs: lint, tests, and that every action is pinned and allowed"
+depends = ["lint", "test"]
+run = "scripts/check-actions.sh"
+
+[tasks.check]
+description = "Everything CI checks"
+depends = ["ci", "deny"]
